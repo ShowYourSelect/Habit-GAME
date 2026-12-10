@@ -15,7 +15,7 @@ export default defineConfig(() => {
         registerType: 'autoUpdate',
         includeAssets: ['icon.svg', 'apple-touch-icon.png', 'pwa-192x192.png', 'pwa-512x512.png', 'pwa-maskable-512x512.png'],
         manifest: {
-          id: './',
+          id: './opora-app',
           name: 'Опора — трекер массы и силы',
           short_name: 'Опора',
           description: 'RPG-трекер набора веса, питания и домашних тренировок с режимом минимального порога.',
