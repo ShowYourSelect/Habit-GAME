@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" fill="none">
+  <rect width="512" height="512" rx="112" fill="#18181B"/>
+  <rect x="36" y="36" width="440" height="440" rx="88" stroke="#27272A" stroke-width="4"/>
+  <!-- Minimalist forged anvil / pillar mark -->
+  <path d="M168 356H344V392H168V356Z" fill="#F59E0B"/>
+  <path d="M204 176C204 147.281 227.281 124 256 124C284.719 124 308 147.281 308 176V200H344C357.255 200 368 210.745 368 224V312C368 325.255 357.255 336 344 336H168C154.745 336 144 325.255 144 312V224C144 210.745 154.745 200 168 200H204V176ZM236 200H276V176C276 164.954 267.046 156 256 156C244.954 156 236 164.954 236 176V200Z" fill="#FAFAFA"/>
+  <circle cx="256" cy="268" r="24" fill="#EA580C"/>
+</svg>

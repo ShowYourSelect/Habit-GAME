@@ -1,0 +1,75 @@
+name: Opora Daily Telegram Report
+
+on:
+  schedule:
+    # 18:30 UTC (~21:30 MSK)
+    - cron: '30 18 * * *'
+  workflow_dispatch:
+
+jobs:
+  send-report:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Send Opora Gist Summary to Telegram
+        env:
+          TG_BOT_TOKEN: ${{ secrets.TG_BOT_TOKEN }}
+          TG_CHAT_ID: ${{ secrets.TG_CHAT_ID }}
+          OPORA_GIST_ID: ${{ secrets.OPORA_GIST_ID }}
+          GIST_READ_TOKEN: ${{ secrets.GIST_READ_TOKEN }}
+        run: |
+          node -e '
+          (async () => {
+            const { TG_BOT_TOKEN, TG_CHAT_ID, OPORA_GIST_ID, GIST_READ_TOKEN } = process.env;
+            if (!TG_BOT_TOKEN || !TG_CHAT_ID || !OPORA_GIST_ID) {
+              console.log("Secrets (TG_BOT_TOKEN / TG_CHAT_ID / OPORA_GIST_ID) not configured — skipping cleanly.");
+              process.exit(0);
+            }
+
+            const headers = { Accept: "application/vnd.github+json" };
+            if (GIST_READ_TOKEN) headers.Authorization = `Bearer ${GIST_READ_TOKEN}`;
+
+            const gistRes = await fetch(`https://api.github.com/gists/${OPORA_GIST_ID}`, { headers });
+            if (!gistRes.ok) throw new Error(`Gist fetch failed: ${gistRes.status}`);
+            const gist = await gistRes.json();
+            const file = gist.files["opora-save.json"] || Object.values(gist.files)[0];
+            if (!file || !file.content) throw new Error("opora-save.json not found in Gist");
+
+            const data = JSON.parse(file.content);
+            const now = new Date(Date.now() + 3 * 3600 * 1000);
+            const today = now.toISOString().slice(0, 10);
+
+            const mealsToday = (data.meals || []).filter((m) => m.date === today);
+            const denseToday = mealsToday.filter((m) => m.isDense).length;
+            const workoutsToday = (data.workouts || []).filter((w) => w.date === today);
+            const tonnageToday = workoutsToday.reduce((s, w) => s + (w.tonnageKg || 0), 0);
+            const pushupsToday = workoutsToday
+              .filter((w) => w.category === "pushups")
+              .reduce((s, w) => s + (w.reps || 0) * (w.sets || 1), 0);
+
+            const esc = (s) => String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+            const fuel = denseToday >= 3 ? "🟢 Профицит" : denseToday >= 2 ? "🟡 Удержание" : "🔴 Недобор";
+            const table = [
+              `Плотная еда  │ ${denseToday} / 3`,
+              `Тоннаж мешка │ ${Math.round(tonnageToday)} кг`,
+              `Отжимания    │ ${pushupsToday}`,
+              `Топливо дня  │ ${fuel}`,
+            ].join("\n");
+
+            const text = [
+              `<b>ОПОРА · Вечерний чек (${today})</b>`,
+              `<blockquote><b>${esc(data.profile?.name || "Атлет")}</b> · Авто-сводка из Gist</blockquote>`,
+              `<pre>${esc(table)}</pre>`,
+            ].join("\n\n");
+
+            const tgRes = await fetch(`https://api.telegram.org/bot${TG_BOT_TOKEN}/sendMessage`, {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ chat_id: TG_CHAT_ID, text, parse_mode: "HTML" }),
+            });
+            if (!tgRes.ok) throw new Error(`Telegram API failed: ${tgRes.status}`);
+            console.log("Daily report sent successfully.");
+          })().catch((e) => {
+            console.error(e);
+            process.exit(1);
+          });
+          '

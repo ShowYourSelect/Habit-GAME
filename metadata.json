@@ -1,0 +1,6 @@
+{
+  "name": "Опора — трекер массы и силы",
+  "description": "RPG-трекер набора веса, питания и домашних тренировок с режимом минимального порога и сохранением в localStorage.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
