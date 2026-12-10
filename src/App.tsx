@@ -58,8 +58,32 @@ export default function App() {
   const [activeTab, setActiveTab] = useState<TabKey>('today');
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [toast, setToast] = useState<{ text: string; tone: 'xp' | 'level' | 'shield' } | null>(null);
+  const [hasMacMergedTitlebar, setHasMacMergedTitlebar] = useState(false);
 
   const todayStr = getTodayStr();
+
+  useEffect(() => {
+    const detectMergedTitlebar = () => {
+      if (typeof window === 'undefined') return;
+      const ua = navigator.userAgent || '';
+      const isMacDesktop =
+        (/Macintosh/i.test(ua) || /Mac/i.test(navigator.platform || '')) &&
+        (navigator.maxTouchPoints ?? 0) <= 1;
+      const isSafariEngine =
+        /AppleWebKit/i.test(ua) && !/Chrome|Chromium|Edg|OPR|Firefox|FxiOS/i.test(ua);
+      const chromeHeight = window.outerHeight - window.innerHeight;
+      const merged =
+        isMacDesktop &&
+        isSafariEngine &&
+        window.outerHeight > 0 &&
+        chromeHeight >= 0 &&
+        chromeHeight < 24;
+      setHasMacMergedTitlebar(merged);
+    };
+    detectMergedTitlebar();
+    window.addEventListener('resize', detectMergedTitlebar);
+    return () => window.removeEventListener('resize', detectMergedTitlebar);
+  }, []);
 
   useEffect(() => {
     saveState(state);
@@ -587,7 +611,17 @@ export default function App() {
   return (
     <div className="min-h-screen bg-[#FAFAFA] dark:bg-black text-zinc-900 dark:text-zinc-100 pb-20 md:pb-10">
       {/* Desktop Header: strictly 3-zone Top Bar Contract */}
-      <header className="hidden md:block sticky top-0 z-30 bg-[#FAFAFA]/90 dark:bg-black/90 backdrop-blur-md border-b border-zinc-200 dark:border-zinc-900">
+      <header className="hidden md:block sticky top-0 z-30 bg-[#FAFAFA]/90 dark:bg-black/90 backdrop-blur-md border-b border-zinc-200 dark:border-zinc-900 pt-safe">
+        {hasMacMergedTitlebar && (
+          <div
+            aria-hidden="true"
+            className="app-drag h-[38px] px-24 flex items-center justify-center border-b border-zinc-200/70 dark:border-zinc-900/90 select-none"
+          >
+            <span className="text-[11px] font-medium text-zinc-500 dark:text-zinc-500 truncate">
+              Опора — трекер массы и силы
+            </span>
+          </div>
+        )}
         <div className="max-w-6xl mx-auto px-6 h-16 flex items-center justify-between gap-8">
           <a
             href="#today"
@@ -630,21 +664,33 @@ export default function App() {
         </div>
       </header>
 
-      {/* Mobile Compact Header (48px) */}
-      <header className="md:hidden sticky top-0 z-30 h-12 px-4 bg-[#FAFAFA]/90 dark:bg-black/90 backdrop-blur-md border-b border-zinc-200 dark:border-zinc-900 flex items-center justify-between">
-        <span className="font-display text-xl font-bold tracking-tight text-zinc-900 dark:text-white whitespace-nowrap shrink-0">
-          ОПОРА
-        </span>
+      {/* Mobile Compact Header (48px + safe top) */}
+      <header className="md:hidden sticky top-0 z-30 bg-[#FAFAFA]/90 dark:bg-black/90 backdrop-blur-md border-b border-zinc-200 dark:border-zinc-900 pt-safe">
+        {hasMacMergedTitlebar && (
+          <div
+            aria-hidden="true"
+            className="app-drag h-[38px] px-24 flex items-center justify-center border-b border-zinc-200/70 dark:border-zinc-900/90 select-none"
+          >
+            <span className="text-[11px] font-medium text-zinc-500 dark:text-zinc-500 truncate">
+              Опора
+            </span>
+          </div>
+        )}
+        <div className="h-12 px-4 flex items-center justify-between">
+          <span className="font-display text-xl font-bold tracking-tight text-zinc-900 dark:text-white whitespace-nowrap shrink-0">
+            ОПОРА
+          </span>
 
-        <button
-          type="button"
-          onClick={() => setSettingsOpen(true)}
-          aria-label="Настройки и сохранение"
-          className="min-w-[44px] min-h-[44px] flex items-center justify-end gap-2 text-xs font-medium text-zinc-600 dark:text-zinc-300"
-        >
-          <span className="font-mono-num">Ур. {levelProgress.level}</span>
-          <Settings className="w-4 h-4" />
-        </button>
+          <button
+            type="button"
+            onClick={() => setSettingsOpen(true)}
+            aria-label="Настройки и сохранение"
+            className="min-w-[44px] min-h-[44px] flex items-center justify-end gap-2 text-xs font-medium text-zinc-600 dark:text-zinc-300"
+          >
+            <span className="font-mono-num">Ур. {levelProgress.level}</span>
+            <Settings className="w-4 h-4" />
+          </button>
+        </div>
       </header>
 
       {/* Main Content */}

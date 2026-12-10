@@ -271,7 +271,9 @@ export const TodayView: React.FC<TodayViewProps> = ({
               <button
                 type="button"
                 onClick={() => onNavigate('progress')}
-                className="font-mono-num text-lg font-bold text-zinc-900 dark:text-white hover:underline mt-0.5 text-left"
+                className={`${
+                  state.habitData ? 'font-mono-num text-lg font-bold' : 'text-base font-semibold'
+                } text-zinc-900 dark:text-white hover:underline mt-0.5 text-left`}
               >
                 {state.habitData
                   ? `${syncedHabitsToday}/${state.habitData.habits.length}`
