@@ -51,11 +51,16 @@ async function callTelegramApi(
   if (!token) throw new Error('Укажи токен Telegram-бота');
 
   const isFormData = typeof FormData !== 'undefined' && body instanceof FormData;
-  const res = await fetch(`https://api.telegram.org/bot${token}/${method}`, {
-    method: 'POST',
-    headers: isFormData ? undefined : { 'Content-Type': 'application/json' },
-    body: isFormData ? body : JSON.stringify(body),
-  });
+  let res: Response;
+  try {
+    res = await fetch(`https://api.telegram.org/bot${token}/${method}`, {
+      method: 'POST',
+      headers: isFormData ? undefined : { 'Content-Type': 'application/json' },
+      body: isFormData ? body : JSON.stringify(body),
+    });
+  } catch {
+    throw new Error('Не удалось достучаться до api.telegram.org (проверь интернет или VPN)');
+  }
 
   const data = (await res.json()) as { ok?: boolean; description?: string; result?: unknown };
   if (!res.ok || !data.ok) {
@@ -70,13 +75,21 @@ export async function detectTelegramChatId(
   const token = botToken.trim();
   if (!token) throw new Error('Сначала вставь токен Telegram-бота');
 
-  const res = await fetch(`https://api.telegram.org/bot${token}/getUpdates?limit=15`);
+  let res: Response;
+  try {
+    res = await fetch(`https://api.telegram.org/bot${token}/getUpdates?limit=20`);
+  } catch {
+    throw new Error('Нет доступа к api.telegram.org — введи Chat ID вручную (через @userinfobot) или включи VPN');
+  }
+
   const data = (await res.json()) as {
     ok?: boolean;
     description?: string;
     result?: Array<{
       message?: { chat?: { id: number; username?: string; first_name?: string } };
       edited_message?: { chat?: { id: number; username?: string; first_name?: string } };
+      my_chat_member?: { chat?: { id: number; username?: string; first_name?: string } };
+      callback_query?: { message?: { chat?: { id: number; username?: string; first_name?: string } } };
     }>;
   };
 
@@ -86,7 +99,12 @@ export async function detectTelegramChatId(
 
   const updates = data.result || [];
   for (let i = updates.length - 1; i >= 0; i--) {
-    const chat = updates[i].message?.chat || updates[i].edited_message?.chat;
+    const u = updates[i];
+    const chat =
+      u.message?.chat ||
+      u.edited_message?.chat ||
+      u.my_chat_member?.chat ||
+      u.callback_query?.message?.chat;
     if (chat?.id !== undefined) {
       return {
         chatId: String(chat.id),
@@ -95,7 +113,7 @@ export async function detectTelegramChatId(
     }
   }
 
-  throw new Error('Сообщений боту не найдено. Открой бота в Telegram, нажми /start и повтори поиск.');
+  throw new Error('Сообщений боту не найдено. Нажми /start в боте и повтори поиск, либо впиши Chat ID из @userinfobot.');
 }
 
 function validateConfig(config?: TelegramConfig): { botToken: string; chatId: string } {

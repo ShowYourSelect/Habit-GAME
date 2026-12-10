@@ -533,10 +533,14 @@ export default function App() {
     }));
   };
 
-  const handleSendTelegram = async (kind: 'weekly' | 'card' | 'month' | 'backup') => {
+  const handleSendTelegram = async (
+    kind: 'weekly' | 'card' | 'month' | 'backup',
+    rethrow = false
+  ) => {
     if (!state.telegram?.botToken?.trim() || !state.telegram?.chatId?.trim()) {
       setSettingsOpen(true);
       showToast('Сначала укажи Bot Token и Chat ID в настройках', 'shield');
+      if (rethrow) throw new Error('Укажи Bot Token и Chat ID');
       return;
     }
     try {
@@ -562,7 +566,9 @@ export default function App() {
       }));
       showToast('Отправлено в Telegram', 'shield');
     } catch (err) {
-      showToast(err instanceof Error ? err.message : 'Ошибка Telegram', 'shield');
+      const msg = err instanceof Error ? err.message : 'Ошибка Telegram';
+      showToast(msg, 'shield');
+      if (rethrow) throw new Error(msg);
     }
   };
 
@@ -751,7 +757,7 @@ export default function App() {
         onUpdateProfile={handleUpdateProfile}
         onUpdateSyncConfig={handleUpdateSyncConfig}
         onUpdateTelegramConfig={handleUpdateTelegramConfig}
-        onSendTelegram={handleSendTelegram}
+        onSendTelegram={(kind) => handleSendTelegram(kind, true)}
         onImportState={(imported) => {
           skipNextPushRef.current = true;
           setState({ ...imported, updatedAt: Date.now() });

@@ -56,6 +56,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
   const [cloudBusy, setCloudBusy] = useState(false);
   const [tgBusy, setTgBusy] = useState(false);
+  const [tgStatus, setTgStatus] = useState<{ text: string; ok: boolean } | null>(null);
   const [confirmReset, setConfirmReset] = useState(false);
   const [showIOSGuide, setShowIOSGuide] = useState(false);
 
@@ -72,12 +73,16 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
   const handleDetectChatId = async () => {
     setTgBusy(true);
+    setTgStatus(null);
     try {
       const { chatId, label } = await detectTelegramChatId(tgConfig.botToken);
       onUpdateTelegramConfig({ chatId });
-      setStatusMsg(`Найден Chat ID для ${label}: ${chatId}`);
+      setTgStatus({ text: `Найден Chat ID (${label}): ${chatId}`, ok: true });
     } catch (err) {
-      setStatusMsg(err instanceof Error ? err.message : 'Ошибка поиска Chat ID');
+      setTgStatus({
+        text: err instanceof Error ? err.message : 'Ошибка поиска Chat ID',
+        ok: false,
+      });
     } finally {
       setTgBusy(false);
     }
@@ -85,8 +90,15 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
   const handleTgAction = async (kind: 'weekly' | 'card' | 'month' | 'backup') => {
     setTgBusy(true);
+    setTgStatus(null);
     try {
       await onSendTelegram(kind);
+      setTgStatus({ text: 'Отправлено в Telegram', ok: true });
+    } catch (err) {
+      setTgStatus({
+        text: err instanceof Error ? err.message : 'Ошибка отправки в Telegram',
+        ok: false,
+      });
     } finally {
       setTgBusy(false);
     }
@@ -399,8 +411,19 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             Telegram-бот (без сервера, напрямую с сайта)
           </div>
           <p className="text-[11px] text-zinc-500 dark:text-zinc-400">
-            Создай бота в @BotFather, напиши ему /start, вставь токен ниже и нажми «Найти Chat ID».
+            Создай бота в @BotFather, напиши ему /start и нажми «Найти Chat ID» (или узнай свой ID через @userinfobot и вставь вручную).
           </p>
+          {tgStatus && (
+            <div
+              className={`px-3 py-2 rounded-xl text-xs font-medium ${
+                tgStatus.ok
+                  ? 'bg-emerald-50 dark:bg-emerald-950/40 text-emerald-800 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800'
+                  : 'bg-rose-50 dark:bg-rose-950/40 text-rose-800 dark:text-rose-300 border border-rose-200 dark:border-rose-900'
+              }`}
+            >
+              {tgStatus.text}
+            </div>
+          )}
           <div className="space-y-2">
             <input
               type="password"
