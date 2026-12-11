@@ -1,5 +1,6 @@
 import { AppState, TelegramConfig } from '../types';
 import {
+  formatDurationRu,
   getAttributes,
   getDailyFuelStatus,
   getDaySummary,
@@ -148,6 +149,9 @@ export async function sendTelegramWeeklyReport(
     ['Плотная еда', String(cur.denseMeals), String(prev.denseMeals), formatDelta(cur.denseMeals, prev.denseMeals)],
     ['Тоннаж (кг)', String(cur.tonnageKg), String(prev.tonnageKg), formatDelta(cur.tonnageKg, prev.tonnageKg)],
     ['Отжимания', String(cur.pushups), String(prev.pushups), formatDelta(cur.pushups, prev.pushups)],
+    ['Брусья', String(cur.dips), String(prev.dips), formatDelta(cur.dips, prev.dips)],
+    ['Подтягиван.', String(cur.pullups), String(prev.pullups), formatDelta(cur.pullups, prev.pullups)],
+    ['Планка', formatDurationRu(cur.plankSec), formatDurationRu(prev.plankSec), formatDelta(cur.plankSec, prev.plankSec, 'с')],
     ['Приседания', String(cur.squats), String(prev.squats), formatDelta(cur.squats, prev.squats)],
     ['Дней в строю', `${cur.activeDays}/7`, `${prev.activeDays}/7`, formatDelta(cur.activeDays, prev.activeDays)],
     [
@@ -325,14 +329,14 @@ export async function sendTelegramInfographicCard(
   });
 
   // Weekly Comparison Table Card
-  drawCard(48, 504, W - 96, 390);
+  drawCard(48, 504, W - 96, 396);
   ctx.fillStyle = '#FFFFFF';
-  ctx.font = '700 28px sans-serif';
-  ctx.fillText('Сравнение недель: Эта vs Прошлая', 80, 558);
+  ctx.font = '700 26px sans-serif';
+  ctx.fillText('Сравнение недель: Эта vs Прошлая', 80, 552);
 
   const tableRows: Array<{ label: string; cur: number | string; prev: number | string; delta: string; up: boolean | null }> = [
     {
-      label: 'Плотные приёмы пищи',
+      label: 'Плотные приёмы',
       cur: weekly.current.denseMeals,
       prev: weekly.previous.denseMeals,
       delta: formatDelta(weekly.current.denseMeals, weekly.previous.denseMeals),
@@ -353,6 +357,28 @@ export async function sendTelegramInfographicCard(
       up: weekly.current.pushups === weekly.previous.pushups ? null : weekly.current.pushups > weekly.previous.pushups,
     },
     {
+      label: 'Брусья / Подтягивания',
+      cur: `${weekly.current.dips}/${weekly.current.pullups}`,
+      prev: `${weekly.previous.dips}/${weekly.previous.pullups}`,
+      delta: formatDelta(
+        weekly.current.dips + weekly.current.pullups,
+        weekly.previous.dips + weekly.previous.pullups
+      ),
+      up:
+        weekly.current.dips + weekly.current.pullups ===
+        weekly.previous.dips + weekly.previous.pullups
+          ? null
+          : weekly.current.dips + weekly.current.pullups >
+            weekly.previous.dips + weekly.previous.pullups,
+    },
+    {
+      label: 'Планка (сек)',
+      cur: formatDurationRu(weekly.current.plankSec),
+      prev: formatDurationRu(weekly.previous.plankSec),
+      delta: formatDelta(weekly.current.plankSec, weekly.previous.plankSec, 'с'),
+      up: weekly.current.plankSec === weekly.previous.plankSec ? null : weekly.current.plankSec > weekly.previous.plankSec,
+    },
+    {
       label: 'Приседания',
       cur: weekly.current.squats,
       prev: weekly.previous.squats,
@@ -370,44 +396,44 @@ export async function sendTelegramInfographicCard(
 
   // Header row
   ctx.fillStyle = '#71717A';
-  ctx.font = '600 18px sans-serif';
-  ctx.fillText('ПОКАЗАТЕЛЬ', 80, 608);
+  ctx.font = '600 16px sans-serif';
+  ctx.fillText('ПОКАЗАТЕЛЬ', 80, 594);
   ctx.textAlign = 'right';
-  ctx.fillText('ЭТА', 560, 608);
-  ctx.fillText('ПРОШЛАЯ', 710, 608);
-  ctx.fillText('ДИНАМИКА', 880, 608);
+  ctx.fillText('ЭТА', 560, 594);
+  ctx.fillText('ПРОШЛАЯ', 710, 594);
+  ctx.fillText('ДИНАМИКА', 880, 594);
   ctx.textAlign = 'left';
 
   tableRows.forEach((row, idx) => {
-    const y = 656 + idx * 48;
+    const y = 634 + idx * 41;
     ctx.strokeStyle = '#18181B';
     ctx.lineWidth = 1;
     ctx.beginPath();
-    ctx.moveTo(80, y - 28);
-    ctx.lineTo(W - 80, y - 28);
+    ctx.moveTo(80, y - 24);
+    ctx.lineTo(W - 80, y - 24);
     ctx.stroke();
 
     ctx.fillStyle = '#E4E4E7';
-    ctx.font = '500 22px sans-serif';
+    ctx.font = '500 20px sans-serif';
     ctx.fillText(row.label, 80, y);
 
     ctx.textAlign = 'right';
-    ctx.font = '700 22px monospace';
+    ctx.font = '700 20px monospace';
     ctx.fillStyle = '#FFFFFF';
     ctx.fillText(String(row.cur), 560, y);
 
     ctx.fillStyle = '#A1A1AA';
-    ctx.font = '500 22px monospace';
+    ctx.font = '500 20px monospace';
     ctx.fillText(String(row.prev), 710, y);
 
     ctx.fillStyle = row.up === true ? '#10B981' : row.up === false ? '#F43F5E' : '#71717A';
-    ctx.font = '700 22px monospace';
+    ctx.font = '700 20px monospace';
     ctx.fillText(row.delta, 880, y);
     ctx.textAlign = 'left';
   });
 
   // Footer Habit Tracker Card
-  drawCard(48, 918, W - 96, 114, 20);
+  drawCard(48, 922, W - 96, 110, 20);
   ctx.fillStyle = '#A1A1AA';
   ctx.font = '600 18px sans-serif';
   ctx.fillText('HABIT TRACKER СИНХРА', 80, 958);
@@ -488,4 +514,19 @@ export async function sendTelegramMilestone(
     text,
     parse_mode: 'HTML',
   });
+}
+
+export async function setTelegramWebhook(
+  botToken: string,
+  webhookUrl: string
+): Promise<void> {
+  const cleanUrl = webhookUrl.trim();
+  if (!/^https:\/\/.+/.test(cleanUrl)) {
+    throw new Error('Укажи HTTPS-ссылку на Cloudflare Worker (например, https://opora-bot....workers.dev)');
+  }
+  await callTelegramApi(botToken, 'setWebhook', { url: cleanUrl });
+}
+
+export async function deleteTelegramWebhook(botToken: string): Promise<void> {
+  await callTelegramApi(botToken, 'deleteWebhook', { drop_pending_updates: false });
 }

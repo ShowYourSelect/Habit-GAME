@@ -15,6 +15,7 @@ import {
 import { AppState, GitHubSyncConfig, LevelProgress, ParsedHabitData } from '../types';
 import {
   RANKS,
+  formatDurationRu,
   getHabitGameEffects,
   getMonthCalendar,
   getQuests,
@@ -645,6 +646,16 @@ export const ProgressView: React.FC<ProgressViewProps> = ({
                 { label: 'Плотные приёмы', cur: weekly.current.denseMeals, prev: weekly.previous.denseMeals, unit: '' },
                 { label: 'Тоннаж с мешком', cur: weekly.current.tonnageKg, prev: weekly.previous.tonnageKg, unit: ' кг' },
                 { label: 'Отжимания', cur: weekly.current.pushups, prev: weekly.previous.pushups, unit: '' },
+                { label: 'Брусья', cur: weekly.current.dips, prev: weekly.previous.dips, unit: '' },
+                { label: 'Подтягивания', cur: weekly.current.pullups, prev: weekly.previous.pullups, unit: '' },
+                {
+                  label: 'Планка',
+                  cur: weekly.current.plankSec,
+                  prev: weekly.previous.plankSec,
+                  curText: weekly.current.plankSec > 0 ? formatDurationRu(weekly.current.plankSec) : '0 сек',
+                  prevText: weekly.previous.plankSec > 0 ? formatDurationRu(weekly.previous.plankSec) : '0 сек',
+                  unit: 'с',
+                },
                 { label: 'Приседания', cur: weekly.current.squats, prev: weekly.previous.squats, unit: '' },
                 { label: 'Дней в строю', cur: weekly.current.activeDays, prev: weekly.previous.activeDays, unit: '/7' },
               ].map((row) => {
@@ -655,12 +666,10 @@ export const ProgressView: React.FC<ProgressViewProps> = ({
                       {row.label}
                     </td>
                     <td className="py-2.5 px-3 text-right font-bold text-zinc-900 dark:text-white">
-                      {row.cur}
-                      {row.unit}
+                      {row.curText ?? `${row.cur}${row.unit}`}
                     </td>
                     <td className="py-2.5 px-3 text-right text-zinc-500 dark:text-zinc-400">
-                      {row.prev}
-                      {row.unit}
+                      {row.prevText ?? `${row.prev}${row.unit}`}
                     </td>
                     <td
                       className={`py-2.5 pl-3 text-right font-semibold ${
@@ -671,7 +680,7 @@ export const ProgressView: React.FC<ProgressViewProps> = ({
                           : 'text-zinc-400'
                       }`}
                     >
-                      {diff > 0 ? `+${diff}` : diff}
+                      {diff > 0 ? `+${diff}${row.curText ? 'с' : ''}` : `${diff}${row.curText ? 'с' : ''}`}
                     </td>
                   </tr>
                 );

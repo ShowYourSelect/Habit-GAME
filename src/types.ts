@@ -10,7 +10,7 @@ export type MealType =
   | 'dense_snack'
   | 'light_meal';
 
-export type WorkoutCategory = 'sack' | 'pushups' | 'squats';
+export type WorkoutCategory = 'sack' | 'pushups' | 'squats' | 'dips' | 'pullups' | 'plank';
 
 export type PushupVariation = 'basic' | 'sphinx' | 'archer' | 'knuckle' | 'russian';
 
@@ -63,6 +63,7 @@ export interface WorkoutEntry {
   weightKg?: number;
   reps: number;
   sets: number;
+  durationSec?: number;
   variation?: PushupVariation;
   exercise?: SackExercise;
   xp: number;
@@ -92,6 +93,7 @@ export interface GitHubSyncConfig {
 export interface TelegramConfig {
   botToken: string;
   chatId: string;
+  workerUrl?: string;
   autoPushMilestones: boolean;
   lastSentAt: number | null;
 }
@@ -121,6 +123,7 @@ export interface ParsedHabitData {
 export interface AppState {
   version: number;
   updatedAt?: number;
+  deletedIds?: string[];
   profile: UserProfile;
   meals: MealEntry[];
   workouts: WorkoutEntry[];

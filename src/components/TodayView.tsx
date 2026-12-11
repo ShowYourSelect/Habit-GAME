@@ -26,6 +26,7 @@ import {
   DaySummary,
   MEAL_PRESETS,
   PUSHUP_VARIATIONS,
+  formatDurationRu,
   getAttributes,
   getDailyArchetype,
   getDailyFuelStatus,
@@ -48,7 +49,13 @@ interface TodayViewProps {
   onAddMeal: (type: MealType) => void;
   onAddQuickWorkout: (
     category: WorkoutCategory,
-    opts: { weightKg?: number; reps: number; variation?: PushupVariation; exercise?: SackExercise }
+    opts: {
+      weightKg?: number;
+      reps: number;
+      durationSec?: number;
+      variation?: PushupVariation;
+      exercise?: SackExercise;
+    }
   ) => void;
   onClaimQuest: (questKey: string, rewardXp: number) => void;
   onDeleteMeal: (id: string) => void;
@@ -103,7 +110,10 @@ export const TodayView: React.FC<TodayViewProps> = ({
       id: w.id,
       kind: 'workout' as const,
       title: w.label,
-      meta: `${w.reps} повт.${w.tonnageKg > 0 ? ` · ${w.tonnageKg} кг` : ''} · +${w.xp} XP`,
+      meta:
+        w.category === 'plank'
+          ? `${formatDurationRu(w.durationSec ?? w.reps)} · +${w.xp} XP`
+          : `${w.reps} повт.${w.tonnageKg > 0 ? ` · ${w.tonnageKg} кг` : ''} · +${w.xp} XP`,
       timestamp: w.timestamp,
     })),
   ].sort((a, b) => b.timestamp - a.timestamp);
@@ -675,6 +685,53 @@ export const TodayView: React.FC<TodayViewProps> = ({
                   </div>
                   <div className="font-mono-num text-[11px] text-sky-700 dark:text-sky-400 mt-0.5">
                     ноги без бега
+                  </div>
+                </button>
+              </div>
+            </div>
+
+            {/* Dips, Pullups & Plank quick row */}
+            <div className="space-y-2">
+              <div className="text-xs text-zinc-500 dark:text-zinc-400">
+                Турник, брусья и планка
+              </div>
+              <div className="grid grid-cols-3 gap-2.5">
+                <button
+                  type="button"
+                  onClick={() => onAddQuickWorkout('dips', { reps: 10 })}
+                  className="min-h-[48px] px-3 py-2 rounded-xl border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-black hover:border-zinc-400 dark:hover:border-zinc-600 text-left transition-colors active:scale-[0.98]"
+                >
+                  <div className="text-xs sm:text-sm font-medium text-zinc-900 dark:text-zinc-100 truncate">
+                    + Брусья ×10
+                  </div>
+                  <div className="font-mono-num text-[11px] text-zinc-500 dark:text-zinc-400 mt-0.5">
+                    +22 XP
+                  </div>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => onAddQuickWorkout('pullups', { reps: 8 })}
+                  className="min-h-[48px] px-3 py-2 rounded-xl border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-black hover:border-zinc-400 dark:hover:border-zinc-600 text-left transition-colors active:scale-[0.98]"
+                >
+                  <div className="text-xs sm:text-sm font-medium text-zinc-900 dark:text-zinc-100 truncate">
+                    + Подтяг. ×8
+                  </div>
+                  <div className="font-mono-num text-[11px] text-amber-700 dark:text-amber-400 mt-0.5">
+                    +24 XP
+                  </div>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => onAddQuickWorkout('plank', { reps: 1, durationSec: 60 })}
+                  className="min-h-[48px] px-3 py-2 rounded-xl border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-black hover:border-zinc-400 dark:hover:border-zinc-600 text-left transition-colors active:scale-[0.98]"
+                >
+                  <div className="text-xs sm:text-sm font-medium text-zinc-900 dark:text-zinc-100 truncate">
+                    + Планка 1м
+                  </div>
+                  <div className="font-mono-num text-[11px] text-emerald-700 dark:text-emerald-400 mt-0.5">
+                    +21 XP
                   </div>
                 </button>
               </div>

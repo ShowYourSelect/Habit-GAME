@@ -716,8 +716,149 @@ export async function fetchHabitTrackerData(config: GitHubSyncConfig): Promise<P
   return parseHabitTrackerJson(parsed, `${repo}/${filePath}`);
 }
 
+export async function findOporaGistId(token: string): Promise<string | null> {
+  if (!token.trim()) return null;
+  const gists = await listUserGists(token);
+  const found = gists.find((g) => g.files.includes('opora-save.json'));
+  return found ? found.id : null;
+}
+
+function mergeById<T extends { id: string }>(
+  a: T[] = [],
+  b: T[] = [],
+  deletedSet: Set<string>,
+  sortFn: (x: T, y: T) => number
+): T[] {
+  const map = new Map<string, T>();
+  for (const item of a) {
+    if (item?.id && !deletedSet.has(item.id)) map.set(item.id, item);
+  }
+  for (const item of b) {
+    if (item?.id && !deletedSet.has(item.id) && !map.has(item.id)) {
+      map.set(item.id, item);
+    }
+  }
+  return Array.from(map.values()).sort(sortFn);
+}
+
+export function mergeAppStates(local: AppState, remote: AppState): AppState {
+  const localTs = local.updatedAt ?? local.githubSync?.lastOporaSyncAt ?? 0;
+  const remoteTs = remote.updatedAt ?? remote.githubSync?.lastOporaSyncAt ?? 0;
+  const preferRemote = remoteTs >= localTs;
+
+  const deletedMerged = Array.from(
+    new Set([...(local.deletedIds || []), ...(remote.deletedIds || [])])
+  ).slice(-300);
+  const deletedSet = new Set(deletedMerged);
+
+  const meals = mergeById(
+    local.meals,
+    remote.meals,
+    deletedSet,
+    (x, y) => x.timestamp - y.timestamp
+  );
+  const workouts = mergeById(
+    local.workouts,
+    remote.workouts,
+    deletedSet,
+    (x, y) => x.timestamp - y.timestamp
+  );
+  const formChecks = mergeById(
+    local.formChecks,
+    remote.formChecks,
+    deletedSet,
+    (x, y) => x.timestamp - y.timestamp
+  );
+  const weights = mergeById(local.weights, remote.weights, deletedSet, (x, y) =>
+    x.date.localeCompare(y.date)
+  );
+
+  const claimedQuests: Record<string, number> = { ...(local.claimedQuests || {}) };
+  for (const [k, v] of Object.entries(remote.claimedQuests || {})) {
+    claimedQuests[k] = Math.max(claimedQuests[k] ?? 0, v);
+  }
+
+  const days: AppState['days'] = { ...(local.days || {}) };
+  for (const [date, rDay] of Object.entries(remote.days || {})) {
+    const lDay = days[date];
+    if (!lDay) {
+      days[date] = rDay;
+    } else {
+      days[date] = {
+        date,
+        mode: preferRemote ? rDay.mode : lDay.mode,
+        shieldUsed: Boolean(lDay.shieldUsed || rDay.shieldUsed),
+        rerollCount: Math.max(lDay.rerollCount ?? 0, rDay.rerollCount ?? 0),
+      };
+    }
+  }
+
+  const habitData =
+    !local.habitData
+      ? remote.habitData
+      : !remote.habitData
+      ? local.habitData
+      : remote.habitData.syncedAt >= local.habitData.syncedAt
+      ? remote.habitData
+      : local.habitData;
+
+  const baseProfile = preferRemote ? remote.profile : local.profile;
+  const latestWeight = weights[weights.length - 1]?.weightKg;
+
+  return {
+    version: Math.max(local.version || 1, remote.version || 1),
+    updatedAt: Math.max(localTs, remoteTs),
+    deletedIds: deletedMerged.length > 0 ? deletedMerged : undefined,
+    profile: {
+      ...baseProfile,
+      currentWeightKg: latestWeight ?? baseProfile.currentWeightKg,
+    },
+    meals,
+    workouts,
+    weights,
+    formChecks,
+    days,
+    claimedQuests,
+    bonusXp: Math.max(local.bonusXp || 0, remote.bonusXp || 0),
+    shieldsAvailable: Math.min(
+      3,
+      preferRemote
+        ? remote.shieldsAvailable ?? local.shieldsAvailable
+        : local.shieldsAvailable ?? remote.shieldsAvailable
+    ),
+    shieldMilestonesClaimed: Math.max(
+      local.shieldMilestonesClaimed || 0,
+      remote.shieldMilestonesClaimed || 0
+    ),
+    restTimerEnd: Math.max(local.restTimerEnd || 0, remote.restTimerEnd || 0) || null,
+    githubSync: {
+      ...(preferRemote ? remote.githubSync : local.githubSync),
+      token: local.githubSync.token,
+      oporaGistId: local.githubSync.oporaGistId.trim() || remote.githubSync?.oporaGistId || '',
+      autoSyncOporaGist: local.githubSync.autoSyncOporaGist,
+      habitGistId:
+        local.githubSync.habitGistId.trim() || remote.githubSync?.habitGistId || '',
+      habitRepo: local.githubSync.habitRepo || remote.githubSync?.habitRepo || '',
+      habitFilePath:
+        local.githubSync.habitFilePath || remote.githubSync?.habitFilePath || '',
+      lastOporaSyncAt: Date.now(),
+    },
+    telegram: {
+      botToken: local.telegram?.botToken || '',
+      chatId: local.telegram?.chatId || remote.telegram?.chatId || '',
+      workerUrl: local.telegram?.workerUrl || remote.telegram?.workerUrl || '',
+      autoPushMilestones:
+        local.telegram?.autoPushMilestones ?? remote.telegram?.autoPushMilestones ?? false,
+      lastSentAt:
+        Math.max(local.telegram?.lastSentAt || 0, remote.telegram?.lastSentAt || 0) || null,
+    },
+    habitData,
+  };
+}
+
 export async function pushOporaToGist(
-  state: AppState
+  state: AppState,
+  opts?: { keepalive?: boolean }
 ): Promise<{ gistId: string; syncedAt: number }> {
   const token = state.githubSync.token.trim();
   if (!token) throw new Error('Укажи GitHub токен');
@@ -746,7 +887,11 @@ export async function pushOporaToGist(
     },
   };
 
-  const existingId = state.githubSync.oporaGistId.trim();
+  let existingId = state.githubSync.oporaGistId.trim();
+  if (!existingId && !opts?.keepalive) {
+    existingId = (await findOporaGistId(token)) || '';
+  }
+
   const url = existingId
     ? `https://api.github.com/gists/${existingId}`
     : 'https://api.github.com/gists';
@@ -759,10 +904,11 @@ export async function pushOporaToGist(
       'Content-Type': 'application/json',
     },
     body: JSON.stringify(body),
+    keepalive: opts?.keepalive,
   });
 
   if (!res.ok) {
-    throw new Error(`Не удалось сохранить в Gist (${res.status})`);
+    throw new Error(`Не удалось сохранить в Gist (${res.status}). Проверь права token: gist`);
   }
 
   const data = (await res.json()) as { id: string };
@@ -773,11 +919,19 @@ export async function pullOporaFromGist(
   token: string,
   gistId: string
 ): Promise<AppState> {
-  if (!token.trim() || !gistId.trim()) {
-    throw new Error('Нужны GitHub токен и Gist ID «Опоры»');
+  if (!token.trim()) {
+    throw new Error('Укажи GitHub токен');
   }
-  const res = await fetch(`https://api.github.com/gists/${gistId.trim()}`, {
+  let targetId = gistId.trim();
+  if (!targetId) {
+    targetId = (await findOporaGistId(token)) || '';
+    if (!targetId) {
+      throw new Error('Gist сохранения «Опоры» не найден. Сначала нажми «Сохранить в Gist» на основном устройстве.');
+    }
+  }
+  const res = await fetch(`https://api.github.com/gists/${targetId}`, {
     headers: buildHeaders(token),
+    cache: 'no-store',
   });
   if (!res.ok) throw new Error(`Не удалось загрузить Gist (${res.status})`);
   const data = (await res.json()) as {
@@ -789,5 +943,94 @@ export async function pullOporaFromGist(
   if (!parsed || !parsed.profile) {
     throw new Error('Некорректный формат файла сохранения');
   }
-  return parsed;
+  return {
+    ...parsed,
+    githubSync: {
+      ...parsed.githubSync,
+      oporaGistId: targetId,
+    },
+  };
+}
+
+export async function syncOporaWithGist(local: AppState): Promise<{
+  merged: AppState;
+  gistId: string;
+  syncedAt: number;
+  pulledNewData: boolean;
+}> {
+  const token = local.githubSync.token.trim();
+  if (!token) throw new Error('Укажи GitHub токен');
+
+  let gistId = local.githubSync.oporaGistId.trim();
+  if (!gistId) {
+    gistId = (await findOporaGistId(token)) || '';
+  }
+
+  if (!gistId) {
+    const pushed = await pushOporaToGist(local);
+    return {
+      merged: {
+        ...local,
+        githubSync: {
+          ...local.githubSync,
+          oporaGistId: pushed.gistId,
+          lastOporaSyncAt: pushed.syncedAt,
+        },
+      },
+      gistId: pushed.gistId,
+      syncedAt: pushed.syncedAt,
+      pulledNewData: false,
+    };
+  }
+
+  const remote = await pullOporaFromGist(token, gistId);
+  const merged = mergeAppStates(
+    {
+      ...local,
+      githubSync: { ...local.githubSync, oporaGistId: gistId },
+    },
+    remote
+  );
+
+  const makeSig = (s: AppState) =>
+    JSON.stringify({
+      m: (s.meals || []).map((x) => x.id),
+      w: (s.workouts || []).map((x) => x.id),
+      wt: (s.weights || []).map((x) => x.id),
+      fc: (s.formChecks || []).map((x) => x.id),
+      q: s.claimedQuests || {},
+      d: s.days || {},
+      b: s.bonusXp || 0,
+      hd: s.habitData?.syncedAt || 0,
+      del: s.deletedIds || [],
+    });
+
+  const localSignature = makeSig(local);
+  const mergedSignature = makeSig(merged);
+  const remoteSignature = makeSig(remote);
+
+  const pulledNewData = localSignature !== mergedSignature;
+  const remoteNeedsUpdate =
+    remoteSignature !== mergedSignature || (merged.updatedAt ?? 0) > (remote.updatedAt ?? 0);
+
+  let syncedAt = Date.now();
+  if (remoteNeedsUpdate) {
+    const pushed = await pushOporaToGist(merged);
+    gistId = pushed.gistId;
+    syncedAt = pushed.syncedAt;
+  }
+
+  return {
+    merged: {
+      ...merged,
+      githubSync: {
+        ...merged.githubSync,
+        oporaGistId: gistId,
+        lastOporaSyncAt: syncedAt,
+      },
+    },
+    gistId,
+    syncedAt,
+    pulledNewData,
+  };
 }

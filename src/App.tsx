@@ -36,7 +36,12 @@ import {
   saveState,
   shiftDateStr,
 } from './engine/rpg';
-import { pullOporaFromGist, pushOporaToGist } from './engine/githubSync';
+import {
+  findOporaGistId,
+  mergeAppStates,
+  pushOporaToGist,
+  syncOporaWithGist,
+} from './engine/githubSync';
 import {
   sendTelegramBackupDocument,
   sendTelegramInfographicCard,
@@ -120,99 +125,143 @@ export default function App() {
     [state.workouts]
   );
 
-  // Refs for clean Auto-Gist Sync & Telegram Milestone Alerts
-  const initialMountRef = useRef(true);
-  const skipNextPushRef = useRef(true);
+  // Refs for reliable Auto-Gist Sync & Telegram Milestone Alerts
+  const stateRef = useRef(state);
+  stateRef.current = state;
+  const dirtySyncRef = useRef(false);
+  const isSyncingRef = useRef(false);
+  const lastSyncAttemptAtRef = useRef(0);
   const autoPushTimerRef = useRef<number | null>(null);
+  const lastUpdatedAtSeenRef = useRef<number | undefined>(state.updatedAt);
+  const [lastSyncError, setLastSyncError] = useState<string | null>(null);
   const prevRankLevelRef = useRef<number>(levelProgress.rank.level);
   const prevMaxSackRef = useRef<number>(maxSackWeight);
 
-  // Startup auto-pull from Opora Gist if configured
-  useEffect(() => {
-    const token = state.githubSync.token.trim();
-    const gistId = state.githubSync.oporaGistId.trim();
-    const autoEnabled = state.githubSync.autoSyncOporaGist !== false;
-    if (!token || !gistId || !autoEnabled) return;
+  const runOporaSync = async (
+    opts: { showPulledToast?: boolean; createIfMissing?: boolean } = {}
+  ): Promise<{ pulledNewData: boolean; gistId: string } | null> => {
+    const current = stateRef.current;
+    const token = current.githubSync.token.trim();
+    if (!token || isSyncingRef.current) return null;
 
-    let cancelled = false;
-    (async () => {
-      try {
-        const remote = await pullOporaFromGist(token, gistId);
-        if (cancelled) return;
-        const remoteTs = remote.updatedAt ?? remote.githubSync?.lastOporaSyncAt ?? 0;
-        const localTs = state.updatedAt ?? state.githubSync.lastOporaSyncAt ?? 0;
-        const remoteEvents = (remote.meals?.length || 0) + (remote.workouts?.length || 0);
-        const localEvents = state.meals.length + state.workouts.length;
-
-        if (remoteTs > localTs && (remoteEvents >= localEvents || localTs === 0)) {
-          skipNextPushRef.current = true;
-          setState((prev) => ({
-            ...remote,
-            githubSync: {
-              ...remote.githubSync,
-              token: prev.githubSync.token,
-              oporaGistId: prev.githubSync.oporaGistId,
-              autoSyncOporaGist: prev.githubSync.autoSyncOporaGist,
-              lastOporaSyncAt: Date.now(),
-            },
-            telegram: {
-              botToken: prev.telegram?.botToken || '',
-              chatId: remote.telegram?.chatId || prev.telegram?.chatId || '',
-              autoPushMilestones:
-                remote.telegram?.autoPushMilestones ?? prev.telegram?.autoPushMilestones ?? false,
-              lastSentAt: remote.telegram?.lastSentAt ?? prev.telegram?.lastSentAt ?? null,
-            },
-          }));
-          setToast({ text: 'Прогресс синхронизирован из Gist', tone: 'shield' });
+    isSyncingRef.current = true;
+    try {
+      let currentWithGist = current;
+      if (!currentWithGist.githubSync.oporaGistId.trim() && !opts.createIfMissing) {
+        const discovered = await findOporaGistId(token);
+        const hasLocalRecords =
+          current.meals.length + current.workouts.length + current.weights.length > 0;
+        if (!discovered && !hasLocalRecords) {
+          return null;
         }
-      } catch {
-        // Silent fallback when offline
+        if (discovered) {
+          currentWithGist = {
+            ...current,
+            githubSync: { ...current.githubSync, oporaGistId: discovered },
+          };
+        }
       }
-    })();
+
+      const res = await syncOporaWithGist(currentWithGist);
+      dirtySyncRef.current = false;
+      setLastSyncError(null);
+      setState((prev) => {
+        const reconciled = mergeAppStates(prev, res.merged);
+        lastUpdatedAtSeenRef.current = reconciled.updatedAt;
+        return {
+          ...reconciled,
+          githubSync: {
+            ...reconciled.githubSync,
+            oporaGistId: res.gistId,
+            lastOporaSyncAt: res.syncedAt,
+          },
+        };
+      });
+      if (res.pulledNewData && opts.showPulledToast) {
+        setToast({ text: 'Прогресс синхронизирован с Gist', tone: 'shield' });
+      }
+      return { pulledNewData: res.pulledNewData, gistId: res.gistId };
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Ошибка синхронизации Gist';
+      setLastSyncError(msg);
+      throw err;
+    } finally {
+      isSyncingRef.current = false;
+    }
+  };
+
+  // Startup auto-sync + resume/focus pull + pagehide keepalive flush
+  useEffect(() => {
+    const token = stateRef.current.githubSync.token.trim();
+    const autoEnabled = stateRef.current.githubSync.autoSyncOporaGist !== false;
+    if (token && autoEnabled) {
+      lastSyncAttemptAtRef.current = Date.now();
+      void runOporaSync({ showPulledToast: true, createIfMissing: false }).catch(() => {});
+    }
+
+    const handleResumePull = () => {
+      if (document.visibilityState === 'hidden') return;
+      const cur = stateRef.current;
+      if (!cur.githubSync.token.trim() || cur.githubSync.autoSyncOporaGist === false) return;
+      if (Date.now() - lastSyncAttemptAtRef.current < 8000) return;
+      lastSyncAttemptAtRef.current = Date.now();
+      void runOporaSync({ showPulledToast: true, createIfMissing: false }).catch(() => {});
+    };
+
+    const handleBackgroundFlush = () => {
+      if (document.visibilityState && document.visibilityState !== 'hidden') return;
+      const cur = stateRef.current;
+      if (
+        !dirtySyncRef.current ||
+        !cur.githubSync.token.trim() ||
+        cur.githubSync.autoSyncOporaGist === false
+      ) {
+        return;
+      }
+      if (autoPushTimerRef.current) {
+        window.clearTimeout(autoPushTimerRef.current);
+        autoPushTimerRef.current = null;
+      }
+      dirtySyncRef.current = false;
+      void pushOporaToGist(cur, { keepalive: true }).catch(() => {});
+    };
+
+    window.addEventListener('focus', handleResumePull);
+    document.addEventListener('visibilitychange', handleResumePull);
+    document.addEventListener('visibilitychange', handleBackgroundFlush);
+    window.addEventListener('pagehide', handleBackgroundFlush);
 
     return () => {
-      cancelled = true;
+      window.removeEventListener('focus', handleResumePull);
+      document.removeEventListener('visibilitychange', handleResumePull);
+      document.removeEventListener('visibilitychange', handleBackgroundFlush);
+      window.removeEventListener('pagehide', handleBackgroundFlush);
     };
-    // Run only once on mount
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // Debounced auto-push to Opora Gist when state updates
+  // Fast 800ms debounced auto-sync whenever local records change (via updatedAt)
   useEffect(() => {
-    if (initialMountRef.current) {
-      initialMountRef.current = false;
+    if (state.updatedAt === lastUpdatedAtSeenRef.current) {
       return;
     }
-    if (skipNextPushRef.current) {
-      skipNextPushRef.current = false;
-      return;
-    }
-    const token = state.githubSync.token.trim();
-    const gistId = state.githubSync.oporaGistId.trim();
-    if (!token || !gistId || state.githubSync.autoSyncOporaGist === false) return;
+    lastUpdatedAtSeenRef.current = state.updatedAt;
 
+    const token = state.githubSync.token.trim();
+    if (!token || state.githubSync.autoSyncOporaGist === false) return;
+
+    dirtySyncRef.current = true;
     if (autoPushTimerRef.current) window.clearTimeout(autoPushTimerRef.current);
-    autoPushTimerRef.current = window.setTimeout(async () => {
-      try {
-        const { gistId: savedId, syncedAt } = await pushOporaToGist(state);
-        skipNextPushRef.current = true;
-        setState((prev) => ({
-          ...prev,
-          githubSync: {
-            ...prev.githubSync,
-            oporaGistId: savedId,
-            lastOporaSyncAt: syncedAt,
-          },
-        }));
-      } catch {
-        // Silent retry on next action
-      }
-    }, 3500);
+    autoPushTimerRef.current = window.setTimeout(() => {
+      lastSyncAttemptAtRef.current = Date.now();
+      void runOporaSync({ showPulledToast: false, createIfMissing: true }).catch(() => {});
+    }, 800);
 
     return () => {
       if (autoPushTimerRef.current) window.clearTimeout(autoPushTimerRef.current);
     };
-  }, [state]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [state.updatedAt, state.githubSync.token, state.githubSync.autoSyncOporaGist]);
 
   // Optional Telegram Milestone alerts on New Rank or Max Sack PR
   useEffect(() => {
@@ -327,6 +376,7 @@ export default function App() {
     playFeedbackSound('tap', state.profile.soundEnabled);
     setState((prev) => ({
       ...prev,
+      updatedAt: Date.now(),
       profile: {
         ...prev.profile,
         theme: prev.profile.theme === 'dark' ? 'light' : 'dark',
@@ -348,6 +398,7 @@ export default function App() {
       weightKg?: number;
       reps: number;
       sets?: number;
+      durationSec?: number;
       variation?: PushupVariation;
       exercise?: SackExercise;
       customLabel?: string;
@@ -381,6 +432,7 @@ export default function App() {
     setState((prev) => ({
       ...prev,
       updatedAt: Date.now(),
+      deletedIds: [...(prev.deletedIds || []), id].slice(-300),
       meals: prev.meals.filter((m) => m.id !== id),
     }));
   };
@@ -390,6 +442,7 @@ export default function App() {
     setState((prev) => ({
       ...prev,
       updatedAt: Date.now(),
+      deletedIds: [...(prev.deletedIds || []), id].slice(-300),
       workouts: prev.workouts.filter((w) => w.id !== id),
     }));
   };
@@ -416,6 +469,8 @@ export default function App() {
     playFeedbackSound('tap', state.profile.soundEnabled);
     setState((prev) => ({
       ...prev,
+      updatedAt: Date.now(),
+      deletedIds: [...(prev.deletedIds || []), id].slice(-300),
       formChecks: prev.formChecks.filter((f) => f.id !== id),
     }));
   };
@@ -445,6 +500,8 @@ export default function App() {
       const latest = nextWeights[nextWeights.length - 1];
       return {
         ...prev,
+        updatedAt: Date.now(),
+        deletedIds: [...(prev.deletedIds || []), id].slice(-300),
         weights: nextWeights,
         profile: {
           ...prev.profile,
@@ -800,18 +857,23 @@ export default function App() {
         open={settingsOpen}
         onClose={() => setSettingsOpen(false)}
         state={state}
+        lastSyncError={lastSyncError}
+        onSyncNow={async () => {
+          const res = await runOporaSync({ showPulledToast: false, createIfMissing: true });
+          return res;
+        }}
         onUpdateProfile={handleUpdateProfile}
         onUpdateSyncConfig={handleUpdateSyncConfig}
         onUpdateTelegramConfig={handleUpdateTelegramConfig}
         onSendTelegram={(kind) => handleSendTelegram(kind, true)}
         onImportState={(imported) => {
-          skipNextPushRef.current = true;
           setState({ ...imported, updatedAt: Date.now() });
           showToast('Сохранение импортировано', 'shield');
         }}
         onResetAll={() => {
-          skipNextPushRef.current = true;
-          setState(createInitialState());
+          const fresh = createInitialState();
+          lastUpdatedAtSeenRef.current = fresh.updatedAt;
+          setState(fresh);
         }}
       />
     </div>

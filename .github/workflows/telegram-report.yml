@@ -45,6 +45,15 @@ jobs:
             const pushupsToday = workoutsToday
               .filter((w) => w.category === "pushups")
               .reduce((s, w) => s + (w.reps || 0) * (w.sets || 1), 0);
+            const dipsToday = workoutsToday
+              .filter((w) => w.category === "dips")
+              .reduce((s, w) => s + (w.reps || 0) * (w.sets || 1), 0);
+            const pullupsToday = workoutsToday
+              .filter((w) => w.category === "pullups")
+              .reduce((s, w) => s + (w.reps || 0) * (w.sets || 1), 0);
+            const plankToday = workoutsToday
+              .filter((w) => w.category === "plank")
+              .reduce((s, w) => s + (w.durationSec ?? w.reps ?? 0) * (w.sets || 1), 0);
 
             const esc = (s) => String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
             const fuel = denseToday >= 3 ? "🟢 Профицит" : denseToday >= 2 ? "🟡 Удержание" : "🔴 Недобор";
@@ -52,6 +61,8 @@ jobs:
               `Плотная еда  │ ${denseToday} / 3`,
               `Тоннаж мешка │ ${Math.round(tonnageToday)} кг`,
               `Отжимания    │ ${pushupsToday}`,
+              `Брусья/Подт. │ ${dipsToday} / ${pullupsToday}`,
+              `Планка       │ ${plankToday} сек`,
               `Топливо дня  │ ${fuel}`,
             ].join("\n");
 

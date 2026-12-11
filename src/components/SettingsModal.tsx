@@ -1,12 +1,16 @@
 import React, { useRef, useState } from 'react';
 import {
   Check,
+  ChevronDown,
+  ChevronUp,
   CloudDownload,
   CloudUpload,
   Copy,
   Download,
   Image as ImageIcon,
+  Link2,
   Moon,
+  RefreshCw,
   RotateCcw,
   Search,
   Send,
@@ -20,12 +24,19 @@ import {
 import { AppState, GitHubSyncConfig, TelegramConfig, UserProfile } from '../types';
 import { usePWAInstall } from '../hooks/usePWAInstall';
 import { pullOporaFromGist, pushOporaToGist } from '../engine/githubSync';
-import { detectTelegramChatId } from '../engine/telegram';
+import {
+  deleteTelegramWebhook,
+  detectTelegramChatId,
+  setTelegramWebhook,
+} from '../engine/telegram';
+import telegramBotWorkerCode from '../../cloudflare/telegram-bot-worker.js?raw';
 
 interface SettingsModalProps {
   open: boolean;
   onClose: () => void;
   state: AppState;
+  lastSyncError?: string | null;
+  onSyncNow: () => Promise<{ pulledNewData: boolean; gistId: string } | null>;
   onUpdateProfile: (patch: Partial<UserProfile>) => void;
   onUpdateSyncConfig: (patch: Partial<GitHubSyncConfig>) => void;
   onUpdateTelegramConfig: (patch: Partial<TelegramConfig>) => void;
@@ -38,6 +49,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   open,
   onClose,
   state,
+  lastSyncError,
+  onSyncNow,
   onUpdateProfile,
   onUpdateSyncConfig,
   onUpdateTelegramConfig,
@@ -54,11 +67,13 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
   const [importText, setImportText] = useState('');
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
+  const [gistStatus, setGistStatus] = useState<{ text: string; ok: boolean } | null>(null);
   const [cloudBusy, setCloudBusy] = useState(false);
   const [tgBusy, setTgBusy] = useState(false);
   const [tgStatus, setTgStatus] = useState<{ text: string; ok: boolean } | null>(null);
   const [confirmReset, setConfirmReset] = useState(false);
   const [showIOSGuide, setShowIOSGuide] = useState(false);
+  const [showBotGuide, setShowBotGuide] = useState(false);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
@@ -67,6 +82,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const tgConfig = state.telegram || {
     botToken: '',
     chatId: '',
+    workerUrl: '',
     autoPushMilestones: false,
     lastSentAt: null,
   };
@@ -104,6 +120,53 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     }
   };
 
+  const handleSetWebhook = async () => {
+    setTgBusy(true);
+    setTgStatus(null);
+    try {
+      await setTelegramWebhook(tgConfig.botToken, tgConfig.workerUrl || '');
+      setTgStatus({ text: 'Webhook подключён — бот теперь отвечает в Telegram', ok: true });
+    } catch (err) {
+      setTgStatus({
+        text: err instanceof Error ? err.message : 'Ошибка подключения Webhook',
+        ok: false,
+      });
+    } finally {
+      setTgBusy(false);
+    }
+  };
+
+  const handleDeleteWebhook = async () => {
+    setTgBusy(true);
+    setTgStatus(null);
+    try {
+      await deleteTelegramWebhook(tgConfig.botToken);
+      setTgStatus({ text: 'Webhook отключён (Найти Chat ID снова работает)', ok: true });
+    } catch (err) {
+      setTgStatus({
+        text: err instanceof Error ? err.message : 'Ошибка отключения Webhook',
+        ok: false,
+      });
+    } finally {
+      setTgBusy(false);
+    }
+  };
+
+  const handleCopyWorkerCode = async () => {
+    try {
+      await navigator.clipboard.writeText(telegramBotWorkerCode);
+      setTgStatus({
+        text: 'Код бота скопирован — вставь его в Cloudflare Worker',
+        ok: true,
+      });
+    } catch {
+      setTgStatus({
+        text: 'Не удалось скопировать автоматически — скачай файл ниже или открой Raw на GitHub',
+        ok: false,
+      });
+    }
+  };
+
   const handleSaveProfile = (e: React.FormEvent) => {
     e.preventDefault();
     const h = parseInt(heightCm, 10);
@@ -129,14 +192,41 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     setTimeout(() => setStatusMsg(null), 2500);
   };
 
+  const handleSmartSyncGist = async () => {
+    setCloudBusy(true);
+    setGistStatus(null);
+    try {
+      const res = await onSyncNow();
+      if (!res) {
+        setGistStatus({ text: 'Укажи GitHub токен (ghp_...)', ok: false });
+      } else {
+        const msg = res.pulledNewData
+          ? `Синхронизировано и объединено (${res.gistId.slice(0, 8)}...)`
+          : `Актуально в Gist (${res.gistId.slice(0, 8)}...)`;
+        setGistStatus({ text: msg, ok: true });
+      }
+    } catch (err) {
+      setGistStatus({
+        text: err instanceof Error ? err.message : 'Ошибка синхронизации с Gist',
+        ok: false,
+      });
+    } finally {
+      setCloudBusy(false);
+    }
+  };
+
   const handlePushGist = async () => {
     setCloudBusy(true);
+    setGistStatus(null);
     try {
       const { gistId, syncedAt } = await pushOporaToGist(state);
       onUpdateSyncConfig({ oporaGistId: gistId, lastOporaSyncAt: syncedAt });
-      setStatusMsg(`Сохранено в Gist (${gistId.slice(0, 8)}...)`);
+      setGistStatus({ text: `Сохранено в Gist (${gistId.slice(0, 8)}...)`, ok: true });
     } catch (err) {
-      setStatusMsg(err instanceof Error ? err.message : 'Ошибка отправки в Gist');
+      setGistStatus({
+        text: err instanceof Error ? err.message : 'Ошибка отправки в Gist',
+        ok: false,
+      });
     } finally {
       setCloudBusy(false);
     }
@@ -144,6 +234,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
   const handlePullGist = async () => {
     setCloudBusy(true);
+    setGistStatus(null);
     try {
       const pulled = await pullOporaFromGist(
         state.githubSync.token,
@@ -154,13 +245,16 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         githubSync: {
           ...pulled.githubSync,
           token: state.githubSync.token,
-          oporaGistId: state.githubSync.oporaGistId,
+          oporaGistId: pulled.githubSync?.oporaGistId || state.githubSync.oporaGistId,
           lastOporaSyncAt: Date.now(),
         },
       });
-      setStatusMsg('Прогресс загружен с GitHub Gist');
+      setGistStatus({ text: 'Прогресс загружен с GitHub Gist', ok: true });
     } catch (err) {
-      setStatusMsg(err instanceof Error ? err.message : 'Ошибка загрузки из Gist');
+      setGistStatus({
+        text: err instanceof Error ? err.message : 'Ошибка загрузки из Gist',
+        ok: false,
+      });
     } finally {
       setCloudBusy(false);
     }
@@ -345,6 +439,20 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               </span>
             )}
           </div>
+          <p className="text-[11px] text-zinc-500 dark:text-zinc-400">
+            Вставь один и тот же GitHub Token (с правом gist) на ПК и на телефоне — Gist сохранений найдётся или создастся сам.
+          </p>
+          {(gistStatus || lastSyncError) && (
+            <div
+              className={`px-3 py-2 rounded-xl text-xs font-medium ${
+                gistStatus?.ok
+                  ? 'bg-emerald-50 dark:bg-emerald-950/40 text-emerald-800 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800'
+                  : 'bg-rose-50 dark:bg-rose-950/40 text-rose-800 dark:text-rose-300 border border-rose-200 dark:border-rose-900'
+              }`}
+            >
+              {gistStatus ? gistStatus.text : `Автосинхронизация: ${lastSyncError}`}
+            </div>
+          )}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
             <input
               type="password"
@@ -355,7 +463,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             />
             <input
               type="text"
-              placeholder="Gist ID Опоры (создастся сам)"
+              placeholder="Gist ID Опоры (найдётся или создастся сам)"
               value={state.githubSync.oporaGistId}
               onChange={(e) => onUpdateSyncConfig({ oporaGistId: e.target.value })}
               className="min-h-[42px] px-3 rounded-xl border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-black font-mono-num text-xs"
@@ -381,24 +489,29 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               {state.githubSync.autoSyncOporaGist !== false ? 'Вкл' : 'Выкл'}
             </span>
           </button>
+          <button
+            type="button"
+            disabled={cloudBusy || !state.githubSync.token.trim()}
+            onClick={handleSmartSyncGist}
+            className="w-full min-h-[42px] px-3 rounded-xl bg-zinc-900 dark:bg-white text-white dark:text-black text-xs font-semibold flex items-center justify-center gap-1.5 disabled:opacity-40"
+          >
+            <RefreshCw className={`w-4 h-4 ${cloudBusy ? 'animate-spin' : ''}`} />{' '}
+            Синхронизировать сейчас (объединить ПК и телефон)
+          </button>
           <div className="grid grid-cols-2 gap-2">
             <button
               type="button"
               disabled={cloudBusy || !state.githubSync.token.trim()}
               onClick={handlePushGist}
-              className="min-h-[42px] px-3 rounded-xl bg-zinc-900 dark:bg-white text-white dark:text-black text-xs font-semibold flex items-center justify-center gap-1.5 disabled:opacity-40"
+              className="min-h-[40px] px-3 rounded-xl border border-zinc-200 dark:border-zinc-800 text-xs font-semibold flex items-center justify-center gap-1.5 hover:bg-zinc-50 dark:hover:bg-zinc-900 disabled:opacity-40"
             >
               <CloudUpload className="w-4 h-4" /> Сохранить в Gist
             </button>
             <button
               type="button"
-              disabled={
-                cloudBusy ||
-                !state.githubSync.token.trim() ||
-                !state.githubSync.oporaGistId.trim()
-              }
+              disabled={cloudBusy || !state.githubSync.token.trim()}
               onClick={handlePullGist}
-              className="min-h-[42px] px-3 rounded-xl border border-zinc-200 dark:border-zinc-800 text-xs font-semibold flex items-center justify-center gap-1.5 hover:bg-zinc-50 dark:hover:bg-zinc-900 disabled:opacity-40"
+              className="min-h-[40px] px-3 rounded-xl border border-zinc-200 dark:border-zinc-800 text-xs font-semibold flex items-center justify-center gap-1.5 hover:bg-zinc-50 dark:hover:bg-zinc-900 disabled:opacity-40"
             >
               <CloudDownload className="w-4 h-4" /> Загрузить с Gist
             </button>
@@ -503,6 +616,71 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             >
               Бэкап
             </button>
+          </div>
+
+          <div className="pt-2 space-y-2 border-t border-zinc-100 dark:border-zinc-900">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[11px] font-semibold text-zinc-600 dark:text-zinc-300">
+                Обратная связь: писать боту команды (Cloudflare Worker)
+              </span>
+              <button
+                type="button"
+                onClick={() => setShowBotGuide((v) => !v)}
+                className="min-h-[32px] px-2 rounded-lg text-[11px] font-medium text-zinc-500 hover:text-zinc-900 dark:hover:text-white inline-flex items-center gap-1"
+              >
+                Инструкция
+                {showBotGuide ? (
+                  <ChevronUp className="w-3.5 h-3.5" />
+                ) : (
+                  <ChevronDown className="w-3.5 h-3.5" />
+                )}
+              </button>
+            </div>
+            <input
+              type="url"
+              placeholder="URL Worker (https://opora-bot....workers.dev)"
+              value={tgConfig.workerUrl || ''}
+              onChange={(e) => onUpdateTelegramConfig({ workerUrl: e.target.value })}
+              className="w-full min-h-[42px] px-3 rounded-xl border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-black font-mono-num text-xs"
+            />
+            <div className="grid grid-cols-3 gap-2">
+              <button
+                type="button"
+                disabled={tgBusy || !tgConfig.botToken.trim() || !(tgConfig.workerUrl || '').trim()}
+                onClick={handleSetWebhook}
+                className="col-span-2 min-h-[40px] px-3 rounded-xl border border-zinc-200 dark:border-zinc-800 text-xs font-semibold flex items-center justify-center gap-1.5 hover:bg-zinc-50 dark:hover:bg-zinc-900 disabled:opacity-40"
+              >
+                <Link2 className="w-3.5 h-3.5" /> Подключить Webhook
+              </button>
+              <button
+                type="button"
+                disabled={tgBusy || !tgConfig.botToken.trim()}
+                onClick={handleDeleteWebhook}
+                className="min-h-[40px] px-2.5 rounded-xl border border-zinc-200 dark:border-zinc-800 text-xs font-medium text-zinc-600 dark:text-zinc-300 hover:bg-zinc-50 dark:hover:bg-zinc-900 disabled:opacity-40"
+              >
+                Откл.
+              </button>
+            </div>
+            <button
+              type="button"
+              onClick={handleCopyWorkerCode}
+              className="w-full min-h-[40px] px-3 rounded-xl border border-zinc-200 dark:border-zinc-800 text-xs font-semibold flex items-center justify-center gap-1.5 hover:bg-zinc-50 dark:hover:bg-zinc-900"
+            >
+              <Copy className="w-3.5 h-3.5" /> Скопировать код бота (1 нажатие для телефона)
+            </button>
+            {showBotGuide && (
+              <div className="p-3 rounded-xl bg-zinc-50 dark:bg-zinc-900/60 border border-zinc-200 dark:border-zinc-800 space-y-1.5 text-[11px] text-zinc-600 dark:text-zinc-300 leading-relaxed">
+                <p className="font-semibold text-zinc-900 dark:text-white">
+                  Мгновенный бот без API ИИ и без VPN (бесплатный Cloudflare Workers):
+                </p>
+                <p>1. Нажми кнопку «Скопировать код бота» выше (или на GitHub открой cloudflare/telegram-bot-worker.js и нажми значок копирования). На dash.cloudflare.com → Workers &amp; Pages создай Worker, нажми Edit code и вставь код.</p>
+                <p>2. В настройках Worker (Settings → Variables and Secrets) добавь 3 секрета: TG_BOT_TOKEN, GITHUB_TOKEN (право gist) и ALLOWED_CHAT_ID (твой Chat ID).</p>
+                <p>3. Открой в браузере ссылку https://твой-worker.workers.dev/setup (работает без VPN) или вставь URL выше и нажми «Подключить Webhook».</p>
+                <p className="text-zinc-500 dark:text-zinc-400">
+                  Пиши боту: «брусья 10 отжимания 15 планка 1м 30с», «творог», «статус», «отмена» — он понимает опечатки Т9 и сразу отвечает.
+                </p>
+              </div>
+            )}
           </div>
         </div>
 

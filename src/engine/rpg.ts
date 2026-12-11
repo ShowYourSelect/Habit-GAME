@@ -405,6 +405,29 @@ export function calcSquatsXp(reps: number, sets: number): number {
   return Math.max(8, Math.round(effectiveReps * 1.1 * sets));
 }
 
+export function calcDipsXp(reps: number, sets: number): number {
+  const effectiveReps = Math.min(reps, 35) + Math.max(0, reps - 35) * 0.4;
+  return Math.max(8, Math.round(effectiveReps * 2.2 * sets));
+}
+
+export function calcPullupsXp(reps: number, sets: number): number {
+  const effectiveReps = Math.min(reps, 25) + Math.max(0, reps - 25) * 0.5;
+  return Math.max(10, Math.round(effectiveReps * 3.0 * sets));
+}
+
+export function calcPlankXp(durationSec: number, sets: number): number {
+  const effectiveSec = Math.min(durationSec, 240) + Math.max(0, durationSec - 240) * 0.4;
+  return Math.max(8, Math.round(effectiveSec * 0.35 * sets));
+}
+
+export function formatDurationRu(totalSec: number): string {
+  const sec = Math.max(0, Math.round(totalSec));
+  if (sec < 60) return `${sec} сек`;
+  const m = Math.floor(sec / 60);
+  const s = sec % 60;
+  return s === 0 ? `${m} мин` : `${m}м ${s}с`;
+}
+
 export function xpRequiredForLevel(level: number): number {
   return 140 + (level - 1) * 70;
 }
@@ -517,6 +540,9 @@ export interface DaySummary {
   workoutSets: number;
   pushupsCount: number;
   squatsCount: number;
+  dipsCount: number;
+  pullupsCount: number;
+  plankSec: number;
   sackTonnageKg: number;
   standardMet: boolean;
   minimumMet: boolean;
@@ -542,6 +568,18 @@ export function getDaySummary(state: AppState, dateStr: string): DaySummary {
   const squatsCount = dayWorkouts
     .filter((w) => w.category === 'squats' || (w.category === 'sack' && w.exercise === 'squats'))
     .reduce((s, w) => s + w.reps * w.sets, 0);
+
+  const dipsCount = dayWorkouts
+    .filter((w) => w.category === 'dips')
+    .reduce((s, w) => s + w.reps * w.sets, 0);
+
+  const pullupsCount = dayWorkouts
+    .filter((w) => w.category === 'pullups')
+    .reduce((s, w) => s + w.reps * w.sets, 0);
+
+  const plankSec = dayWorkouts
+    .filter((w) => w.category === 'plank')
+    .reduce((s, w) => s + (w.durationSec ?? w.reps) * w.sets, 0);
 
   const sackTonnageKg = dayWorkouts
     .filter((w) => w.category === 'sack')
@@ -576,6 +614,9 @@ export function getDaySummary(state: AppState, dateStr: string): DaySummary {
     workoutSets,
     pushupsCount,
     squatsCount,
+    dipsCount,
+    pullupsCount,
+    plankSec,
     sackTonnageKg,
     standardMet,
     minimumMet,
@@ -646,6 +687,9 @@ export function getAttributes(state: AppState): {
   totalTonnageKg: number;
   totalPushups: number;
   totalDenseMeals: number;
+  totalDips: number;
+  totalPullups: number;
+  totalPlankSec: number;
 } {
   const totalDenseMeals = state.meals.filter((m) => m.isDense).length;
   const weightGainKg = Math.max(0, state.profile.currentWeightKg - state.profile.startWeightKg);
@@ -657,6 +701,15 @@ export function getAttributes(state: AppState): {
   const totalSquats = state.workouts
     .filter((w) => w.category === 'squats' || (w.category === 'sack' && w.exercise === 'squats'))
     .reduce((sum, w) => sum + w.reps * w.sets, 0);
+  const totalDips = state.workouts
+    .filter((w) => w.category === 'dips')
+    .reduce((sum, w) => sum + w.reps * w.sets, 0);
+  const totalPullups = state.workouts
+    .filter((w) => w.category === 'pullups')
+    .reduce((sum, w) => sum + w.reps * w.sets, 0);
+  const totalPlankSec = state.workouts
+    .filter((w) => w.category === 'plank')
+    .reduce((sum, w) => sum + (w.durationSec ?? w.reps) * w.sets, 0);
 
   const habitBoostMass = state.habitData
     ? Math.round(state.habitData.totalChecksAllTime / 12)
@@ -666,8 +719,8 @@ export function getAttributes(state: AppState): {
     : 0;
 
   const mass = 10 + totalDenseMeals * 2 + Math.round(weightGainKg * 12) + state.formChecks.length + habitBoostMass;
-  const strength = 10 + Math.round(totalTonnageKg / 250);
-  const stamina = 10 + Math.round((totalPushups + totalSquats) / 35) + habitBoostStamina;
+  const strength = 10 + Math.round(totalTonnageKg / 250) + Math.round((totalDips + totalPullups * 1.5) / 18);
+  const stamina = 10 + Math.round((totalPushups + totalSquats) / 35 + totalPlankSec / 120) + habitBoostStamina;
 
   return {
     mass,
@@ -676,6 +729,9 @@ export function getAttributes(state: AppState): {
     totalTonnageKg,
     totalPushups,
     totalDenseMeals,
+    totalDips,
+    totalPullups,
+    totalPlankSec,
   };
 }
 
@@ -872,6 +928,9 @@ export interface WeekPeriodStats {
   tonnageKg: number;
   pushups: number;
   squats: number;
+  dips: number;
+  pullups: number;
+  plankSec: number;
   activeDays: number;
   avgSleepHours: number | null;
 }
@@ -881,6 +940,9 @@ function collectWeekStats(state: AppState, weekStart: string): WeekPeriodStats {
   let tonnageKg = 0;
   let pushups = 0;
   let squats = 0;
+  let dips = 0;
+  let pullups = 0;
+  let plankSec = 0;
   let activeDays = 0;
   const sleeps: number[] = [];
 
@@ -891,6 +953,9 @@ function collectWeekStats(state: AppState, weekStart: string): WeekPeriodStats {
     tonnageKg += s.sackTonnageKg;
     pushups += s.pushupsCount;
     squats += s.squatsCount;
+    dips += s.dipsCount;
+    pullups += s.pullupsCount;
+    plankSec += s.plankSec;
     if (s.status !== 'empty') activeDays += 1;
     const sl = state.habitData?.sleepMap?.[d];
     if (typeof sl === 'number' && sl > 0) sleeps.push(sl);
@@ -907,6 +972,9 @@ function collectWeekStats(state: AppState, weekStart: string): WeekPeriodStats {
     tonnageKg: Math.round(tonnageKg),
     pushups,
     squats,
+    dips,
+    pullups,
+    plankSec,
     activeDays,
     avgSleepHours,
   };
@@ -1184,6 +1252,7 @@ export function buildQuickWorkout(
     weightKg?: number;
     reps: number;
     sets?: number;
+    durationSec?: number;
     variation?: PushupVariation;
     exercise?: SackExercise;
     date?: string;
@@ -1228,6 +1297,50 @@ export function buildQuickWorkout(
       sets,
       variation,
       xp: calcPushupXp(variation, reps, sets),
+      tonnageKg: 0,
+    };
+  }
+
+  if (category === 'dips') {
+    return {
+      id,
+      date,
+      timestamp,
+      category: 'dips',
+      label: opts.customLabel || 'Брусья',
+      reps,
+      sets,
+      xp: calcDipsXp(reps, sets),
+      tonnageKg: 0,
+    };
+  }
+
+  if (category === 'pullups') {
+    return {
+      id,
+      date,
+      timestamp,
+      category: 'pullups',
+      label: opts.customLabel || 'Подтягивания',
+      reps,
+      sets,
+      xp: calcPullupsXp(reps, sets),
+      tonnageKg: 0,
+    };
+  }
+
+  if (category === 'plank') {
+    const durationSec = Math.max(10, opts.durationSec ?? reps);
+    return {
+      id,
+      date,
+      timestamp,
+      category: 'plank',
+      label: opts.customLabel || `Планка (${formatDurationRu(durationSec)})`,
+      reps: 1,
+      sets,
+      durationSec,
+      xp: calcPlankXp(durationSec, sets),
       tonnageKg: 0,
     };
   }

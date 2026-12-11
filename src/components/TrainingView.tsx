@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Clock, Dumbbell, Info, Minus, Plus, RotateCcw } from 'lucide-react';
+import { Clock, Dumbbell, Info, Minus, Pause, Play, Plus, RotateCcw, Square, Timer } from 'lucide-react';
 import {
   AppState,
   PushupVariation,
@@ -10,9 +10,13 @@ import {
   DaySummary,
   PUSHUP_VARIATIONS,
   SACK_EXERCISES,
+  calcDipsXp,
+  calcPlankXp,
+  calcPullupsXp,
   calcPushupXp,
   calcSackXp,
   calcSquatsXp,
+  formatDurationRu,
 } from '../engine/rpg';
 
 interface TrainingViewProps {
@@ -24,6 +28,7 @@ interface TrainingViewProps {
       weightKg?: number;
       reps: number;
       sets?: number;
+      durationSec?: number;
       variation?: PushupVariation;
       exercise?: SackExercise;
       customLabel?: string;
@@ -49,8 +54,22 @@ export const TrainingView: React.FC<TrainingViewProps> = ({
   const [pushupReps, setPushupReps] = useState<number>(10);
   const [dailySummaryReps, setDailySummaryReps] = useState<string>('100');
 
-  // Squats state
+  // Squats, Dips, Pullups, Plank state
   const [squatReps, setSquatReps] = useState<number>(20);
+  const [dipsReps, setDipsReps] = useState<number>(10);
+  const [pullupsReps, setPullupsReps] = useState<number>(8);
+  const [plankSec, setPlankSec] = useState<number>(60);
+  const [plankRunning, setPlankRunning] = useState(false);
+  const [plankElapsedSec, setPlankElapsedSec] = useState<number>(0);
+
+  // Plank stopwatch tick
+  useEffect(() => {
+    if (!plankRunning) return;
+    const id = window.setInterval(() => {
+      setPlankElapsedSec((s) => s + 1);
+    }, 1000);
+    return () => window.clearInterval(id);
+  }, [plankRunning]);
 
   // Rest timer tick
   const [nowTs, setNowTs] = useState<number>(() => Date.now());
@@ -75,6 +94,10 @@ export const TrainingView: React.FC<TrainingViewProps> = ({
   const sackXpPreview = calcSackXp(sackWeight, sackReps, sackSets, sackExercise);
   const pushupXpPreview = calcPushupXp(pushupVar, pushupReps, 1);
   const squatXpPreview = calcSquatsXp(squatReps, 1);
+  const dipsXpPreview = calcDipsXp(dipsReps, 1);
+  const pullupsXpPreview = calcPullupsXp(pullupsReps, 1);
+  const activePlankDuration = plankElapsedSec >= 10 ? plankElapsedSec : plankSec;
+  const plankXpPreview = calcPlankXp(activePlankDuration, 1);
 
   const pushupGoal = state.profile.dailyPushupGoal || 120;
   const pushupPct = Math.min(100, Math.round((todaySummary.pushupsCount / pushupGoal) * 100));
@@ -487,6 +510,228 @@ export const TrainingView: React.FC<TrainingViewProps> = ({
                 </button>
               ))}
             </div>
+          </div>
+        </section>
+      </div>
+
+      {/* Dips, Pullups & Plank */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+        <section className="lg:col-span-6 bg-white dark:bg-[#0B0B0D] border border-zinc-200 dark:border-zinc-800/90 rounded-2xl p-5 sm:p-6 space-y-5">
+          <div>
+            <h2 className="font-display text-2xl font-bold tracking-tight text-zinc-900 dark:text-white">
+              Брусья и подтягивания
+            </h2>
+            <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-0.5">
+              База для ширины плеч, спины и трицепса
+            </p>
+          </div>
+
+          {/* Dips */}
+          <div className="space-y-2.5">
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-semibold text-zinc-700 dark:text-zinc-300">
+                Брусья
+              </span>
+              <span className="font-mono-num text-xs text-zinc-500 dark:text-zinc-400">
+                Сегодня: <strong className="text-zinc-900 dark:text-white">{todaySummary.dipsCount}</strong>
+              </span>
+            </div>
+            <div className="flex flex-wrap gap-1.5">
+              {[5, 8, 10, 12, 15, 20].map((r) => (
+                <button
+                  key={r}
+                  type="button"
+                  onClick={() => setDipsReps(r)}
+                  className={`min-h-[40px] px-3 rounded-lg font-mono-num text-xs font-semibold border transition-colors ${
+                    dipsReps === r
+                      ? 'border-zinc-900 dark:border-white bg-zinc-900 dark:bg-white text-white dark:text-black'
+                      : 'border-zinc-200 dark:border-zinc-800 text-zinc-700 dark:text-zinc-300'
+                  }`}
+                >
+                  {r}
+                </button>
+              ))}
+            </div>
+            <button
+              type="button"
+              onClick={() => onAddWorkout('dips', { reps: dipsReps })}
+              className="w-full min-h-[44px] px-4 py-2.5 rounded-xl bg-zinc-900 dark:bg-white text-white dark:text-black font-semibold text-xs sm:text-sm flex items-center justify-between hover:opacity-90 transition-opacity"
+            >
+              <span>Записать брусья × {dipsReps}</span>
+              <span className="font-mono-num">+{dipsXpPreview} XP</span>
+            </button>
+          </div>
+
+          <div className="h-px bg-zinc-100 dark:bg-zinc-800" />
+
+          {/* Pullups */}
+          <div className="space-y-2.5">
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-semibold text-zinc-700 dark:text-zinc-300">
+                Подтягивания
+              </span>
+              <span className="font-mono-num text-xs text-zinc-500 dark:text-zinc-400">
+                Сегодня: <strong className="text-zinc-900 dark:text-white">{todaySummary.pullupsCount}</strong>
+              </span>
+            </div>
+            <div className="flex flex-wrap gap-1.5">
+              {[3, 5, 8, 10, 12, 15].map((r) => (
+                <button
+                  key={r}
+                  type="button"
+                  onClick={() => setPullupsReps(r)}
+                  className={`min-h-[40px] px-3 rounded-lg font-mono-num text-xs font-semibold border transition-colors ${
+                    pullupsReps === r
+                      ? 'border-amber-600 bg-amber-50 dark:bg-amber-950/30 text-amber-800 dark:text-amber-300'
+                      : 'border-zinc-200 dark:border-zinc-800 text-zinc-700 dark:text-zinc-300'
+                  }`}
+                >
+                  {r}
+                </button>
+              ))}
+            </div>
+            <button
+              type="button"
+              onClick={() => onAddWorkout('pullups', { reps: pullupsReps })}
+              className="w-full min-h-[44px] px-4 py-2.5 rounded-xl bg-amber-600 hover:bg-amber-700 text-white font-semibold text-xs sm:text-sm flex items-center justify-between transition-colors"
+            >
+              <span>Записать подтягивания × {pullupsReps}</span>
+              <span className="font-mono-num">+{pullupsXpPreview} XP</span>
+            </button>
+          </div>
+        </section>
+
+        {/* Plank with timer & duration */}
+        <section className="lg:col-span-6 bg-white dark:bg-[#0B0B0D] border border-zinc-200 dark:border-zinc-800/90 rounded-2xl p-5 sm:p-6 space-y-5">
+          <div className="flex items-center justify-between gap-2">
+            <div>
+              <h2 className="font-display text-2xl font-bold tracking-tight text-zinc-900 dark:text-white">
+                Планка (удержание)
+              </h2>
+              <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-0.5">
+                Засеки секундомер в подходе или выбери время вручную
+              </p>
+            </div>
+            <div className="text-right">
+              <div className="font-mono-num text-lg font-bold text-zinc-900 dark:text-white">
+                {todaySummary.plankSec > 0 ? formatDurationRu(todaySummary.plankSec) : '0 сек'}
+              </div>
+              <div className="text-[11px] text-zinc-500 dark:text-zinc-400">за сегодня</div>
+            </div>
+          </div>
+
+          {/* Live Stopwatch */}
+          <div className="p-4 rounded-xl bg-zinc-50 dark:bg-black border border-zinc-200 dark:border-zinc-800 flex items-center justify-between gap-3">
+            <div>
+              <div className="text-[11px] text-zinc-500 dark:text-zinc-400 flex items-center gap-1">
+                <Timer className="w-3.5 h-3.5" /> Секундомер планки
+              </div>
+              <div className="font-mono-num text-2xl font-bold text-zinc-900 dark:text-white mt-0.5">
+                {formatTimer(plankElapsedSec)}
+              </div>
+            </div>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setPlankRunning((v) => !v)}
+                className="min-h-[40px] px-3.5 rounded-xl bg-zinc-900 dark:bg-white text-white dark:text-black text-xs font-semibold flex items-center gap-1.5"
+              >
+                {plankRunning ? (
+                  <>
+                    <Pause className="w-3.5 h-3.5" /> Пауза
+                  </>
+                ) : (
+                  <>
+                    <Play className="w-3.5 h-3.5" /> Старт
+                  </>
+                )}
+              </button>
+              {plankElapsedSec > 0 && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setPlankRunning(false);
+                    setPlankElapsedSec(0);
+                  }}
+                  aria-label="Сбросить секундомер"
+                  className="min-w-[40px] min-h-[40px] rounded-xl border border-zinc-200 dark:border-zinc-800 flex items-center justify-center text-zinc-500 hover:text-zinc-900 dark:hover:text-white"
+                >
+                  <Square className="w-3.5 h-3.5" />
+                </button>
+              )}
+            </div>
+          </div>
+
+          {/* Presets */}
+          <div>
+            <div className="flex items-center justify-between mb-2">
+              <span className="text-xs font-medium text-zinc-500 dark:text-zinc-400">
+                Или готовое время (сек)
+              </span>
+              <span className="font-mono-num text-xs font-bold text-zinc-900 dark:text-white">
+                {formatDurationRu(plankSec)}
+              </span>
+            </div>
+            <div className="grid grid-cols-3 sm:grid-cols-6 gap-2">
+              {[
+                { sec: 30, label: '30с' },
+                { sec: 45, label: '45с' },
+                { sec: 60, label: '1м' },
+                { sec: 90, label: '1.5м' },
+                { sec: 120, label: '2м' },
+                { sec: 180, label: '3м' },
+              ].map((p) => (
+                <button
+                  key={p.sec}
+                  type="button"
+                  onClick={() => {
+                    setPlankRunning(false);
+                    setPlankElapsedSec(0);
+                    setPlankSec(p.sec);
+                  }}
+                  className={`min-h-[40px] rounded-lg font-mono-num text-xs font-semibold border transition-colors ${
+                    plankElapsedSec < 10 && plankSec === p.sec
+                      ? 'border-emerald-600 bg-emerald-50 dark:bg-emerald-950/30 text-emerald-800 dark:text-emerald-300'
+                      : 'border-zinc-200 dark:border-zinc-800 text-zinc-700 dark:text-zinc-300'
+                  }`}
+                >
+                  {p.label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2">
+            <input
+              type="number"
+              min={10}
+              max={600}
+              step={5}
+              value={plankSec}
+              onChange={(e) => {
+                const val = parseInt(e.target.value, 10);
+                if (!Number.isNaN(val)) {
+                  setPlankElapsedSec(0);
+                  setPlankRunning(false);
+                  setPlankSec(Math.max(10, Math.min(600, val)));
+                }
+              }}
+              aria-label="Время планки в секундах"
+              className="w-24 min-h-[44px] px-3 rounded-xl border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-black font-mono-num text-sm"
+            />
+            <button
+              type="button"
+              onClick={() => {
+                const dur = plankElapsedSec >= 10 ? plankElapsedSec : plankSec;
+                onAddWorkout('plank', { reps: 1, durationSec: dur });
+                setPlankRunning(false);
+                setPlankElapsedSec(0);
+              }}
+              className="flex-1 min-h-[44px] px-4 py-2.5 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white font-semibold text-xs sm:text-sm flex items-center justify-between transition-colors"
+            >
+              <span>Записать планку ({formatDurationRu(activePlankDuration)})</span>
+              <span className="font-mono-num">+{plankXpPreview} XP</span>
+            </button>
           </div>
         </section>
       </div>
